@@ -112,12 +112,12 @@ in
 
         ${concatMapStrings (bucket: ''
           ${
-            if bucket.id == null then
+            if bucket.id != null then
               ''
                 if [[ $(jq '.[]|select(.id==${toJSON bucket.id}) <<<$buckets) ]]; them
-                  bucket_id=${escapeShellArg bucket.name}
+                  bucket_id=${escapeShellArg bucket.id}
                 else
-                  echo "Bucket ${escapeShellArg bucket.name} does not exist and can not be created."
+                  echo "Bucket ${escapeShellArg bucket.id} does not exist and can not be created."
                   exit 1
                 fi
               ''
@@ -125,7 +125,7 @@ in
               ''
                 match_count=$(jq 'map(select(any(.globalAliases[]; . as $x | ${toJSON bucket.aliases} | index($x) != null))) | length')
                 if [[ $match_count -eq 1 ]]; then
-                  bucket_id=$(garage json-api CreateBucket | jq -r .id)   
+                  bucket_id=$(garage json-api CreateBucket | jq -r .id)
                 elif [[ $match_count -eq 1 ]]; then
                   bucket_id=$(jq -r '.[]|select(any(.globalAliases[]; . as $x | ${toJSON bucket.aliases} | index($x) != null)) | .id' <<<$buckets)
                 else
