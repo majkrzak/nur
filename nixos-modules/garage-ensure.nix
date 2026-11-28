@@ -107,36 +107,39 @@ in
       script = ''
         garage json-api GetClusterHealth >/dev/null
 
-        buckets=$(garage json-api ListBuckets)
-        keys=$(garage json-api ListKeys)
+        buckets=$(garage json-api ListBuckets | jq -c .)
+        keys=$(garage json-api ListKeys | jq -c .)
 
         ${concatMapStrings (bucket: ''
           ${
             if bucket.id != null then
               ''
-                if [[ $(jq '.[]|select(.id==${toJSON bucket.id}) <<<$buckets) ]]; them
-                  bucket_id=${escapeShellArg bucket.id}
-                else
-                  echo "Bucket ${escapeShellArg bucket.id} does not exist and can not be created."
+                bucket=$(jq -c --arg id ${escapeShellArg bucket.id} '.[] | select(.id == $id)' <<<"$buckets")
+                if [[ -z $bucket ]]; then
+                  echo "Bucket ${escapeShellArg bucket.id} does not exist and cannot be created."
                   exit 1
                 fi
               ''
             else
               ''
-                match_count=$(jq 'map(select(any(.globalAliases[]; . as $x | ${toJSON bucket.aliases} | index($x) != null))) | length' <<<$buckets)
-                if [[ $match_count -eq 0 ]]; then
-                  bucket_id=$(garage json-api CreateBucket | jq -r .id)
-                elif [[ $match_count -eq 1 ]]; then
-                  bucket_id=$(jq -r '.[]|select(any(.globalAliases[]; . as $x | ${toJSON bucket.aliases} | index($x) != null)) | .id' <<<$buckets)
-                else
-                  echo "Multiple buckets with matching aliases."
-                  exit 1
-                fi
+                matches=$(jq -c --argjson aliases ${escapeShellArg (toJSON bucket.aliases)} '[.[] | select(any(.globalAliases[]; . as $x | $aliases | index($x) != null))]' <<<"$buckets")
+                case $(jq 'length' <<<"$matches") in
+                  0)
+                    bucket=$(garage json-api CreateBucket | jq -c .)
+                    ;;
+                  1)
+                    bucket=$(jq -c '.[0]' <<<"$matches")
+                    ;;
+                  *)
+                    echo "Multiple buckets with matching aliases."
+                    exit 1
+                    ;;
+                esac
               ''
           }
-          while IFS= read -r alias; do
-            garage json-api AddBucketAlias "$(jq -cn --arg bucketId "$bucket_id" --arg globalAlias "$alias" '{bucketId: $bucketId, globalAlias: $globalAlias}')" >/dev/null
-          done < <(jq -r --arg id "$bucket_id" '.[] | select(.id == $id) | ${toJSON bucket.aliases} - .globalAliases | .[]' <<<"$buckets")
+          jq -c --argjson aliases ${escapeShellArg (toJSON bucket.aliases)} '($aliases - (.globalAliases // []))[] | {bucketId: .id, globalAlias: .}' <<<"$bucket" | while IFS= read -r payload; do
+            garage json-api AddBucketAlias "$payload" >/dev/null
+          done
         '') (attrValues cfg.ensureBuckets)}
         ${concatMapStrings (key: ''
           if ! garage key info ${escapeShellArg key.name} >/dev/null 2>&1; then
