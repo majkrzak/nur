@@ -137,7 +137,7 @@ in
                 esac
               ''
           }
-          jq -c --argjson aliases ${escapeShellArg (toJSON bucket.aliases)} '.id as $id | ($aliases - (.globalAliases // []))[] | {bucketId: $id, globalAlias: .}' <<<"$bucket" while IFS= read -r payload; do
+          jq -c --argjson aliases ${escapeShellArg (toJSON bucket.aliases)} '.id as $id | ($aliases - (.globalAliases // []))[] | {bucketId: $id, globalAlias: .}' <<<"$bucket" | while IFS= read -r payload; do
             garage json-api AddBucketAlias "$payload" >/dev/null
           done
         '') (attrValues cfg.ensureBuckets)}
