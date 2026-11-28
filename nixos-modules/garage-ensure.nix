@@ -123,8 +123,8 @@ in
               ''
             else
               ''
-                match_count=$(jq 'map(select(any(.globalAliases[]; . as $x | ${toJSON bucket.aliases} | index($x) != null))) | length')
-                if [[ $match_count -eq 1 ]]; then
+                match_count=$(jq 'map(select(any(.globalAliases[]; . as $x | ${toJSON bucket.aliases} | index($x) != null))) | length' <<<$buckets)
+                if [[ $match_count -eq 0 ]]; then
                   bucket_id=$(garage json-api CreateBucket | jq -r .id)
                 elif [[ $match_count -eq 1 ]]; then
                   bucket_id=$(jq -r '.[]|select(any(.globalAliases[]; . as $x | ${toJSON bucket.aliases} | index($x) != null)) | .id' <<<$buckets)
