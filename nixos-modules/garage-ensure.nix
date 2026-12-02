@@ -49,6 +49,10 @@ in
         submodule (
           { name, ... }: {
             options = {
+              id = mkOption {
+                type = nullOr str;
+                default = null;
+              };
               name = mkOption {
                 type = str;
                 readOnly = true;
@@ -59,14 +63,14 @@ in
                   submodule (
                     { name, ... }: {
                       options = {
-                        name = mkOption {
+                        search = mkOption {
                           type = str;
                           readOnly = true;
                           default = name;
                         };
-                        alias = mkOption {
-                          type = nullOr str;
-                          default = null;
+                        aliases = mkOption {
+                          type = listOf str;
+                          default = [ ];
                         };
                         read = mkOption {
                           type = nullOr bool;
@@ -108,7 +112,7 @@ in
         garage json-api GetClusterHealth >/dev/null
 
         buckets=$(garage json-api ListBuckets | jq -c .)
-        keys=$(garage json-api ListKeys | jq -c .)
+        keys=$(garage json-api ListKeysInfo | jq -c .)
 
         ${concatMapStrings (bucket: ''
           ${
@@ -142,29 +146,68 @@ in
           done
         '') (attrValues cfg.ensureBuckets)}
         ${concatMapStrings (key: ''
-          if ! garage key info ${escapeShellArg key.name} >/dev/null 2>&1; then
-            garage key create ${escapeShellArg key.name} >/dev/null
-          fi
-          ${concatMapStrings (
-            bucket:
-            optionalString (bucket.alias != null) ''
-              garage bucket alias ${escapeShellArg bucket.name} ${escapeShellArg bucket.alias} --local ${escapeShellArg key.name} >/dev/null
-            ''
-            + optionalString (bucket.read == true || bucket.write == true || bucket.owner == true) ''
-              garage bucket allow ${
-                optionalString (bucket.read == true) "--read"
-                + optionalString (bucket.write == true) "--write"
-                + optionalString (bucket.owner == true) "--owner"
-              } ${escapeShellArg bucket.name} --key ${escapeShellArg key.name} >/dev/null
-            ''
-            + optionalString (bucket.read == false || bucket.write == false || bucket.owner == false) ''
-              garage bucket deny ${
-                optionalString (bucket.read == false) "--read"
-                + optionalString (bucket.write == false) "--write"
-                + optionalString (bucket.owner == false) "--owner"
-              } ${escapeShellArg bucket.name} --key ${escapeShellArg key.name} >/dev/null
-            ''
-          ) (attrValues key.buckets)}
+          ${
+            if key.id != null then
+              ''
+                key=$(jq -c --arg id ${escapeShellArg key.id} '.[] | select(.accessKeyId == $id)' <<<"$keys")
+                if [[ -z $key ]]; then
+                  echo "Key ${escapeShellArg key.id} does not exist and cannot be created."
+                  exit 1
+                fi
+              ''
+            else
+              ''
+                matches=$(jq -c --arg name ${escapeShellArg key.name} '[.[] | select(.name == $name)]' <<<"$keys")
+                case $(jq 'length' <<<"$matches") in
+                  0)
+                    key=$(garage json-api CreateKey ${
+                      escapeShellArg (toJSON {
+                        name = key.name;
+                      })
+                    } | jq -c .)
+                    ;;
+                  1)
+                    key=$(jq -c '.[0]' <<<"$matches")
+                    ;;
+                  *)
+                    echo "Multiple keys with matching name ${escapeShellArg key.name}."
+                    exit 1
+                    ;;
+                esac
+              ''
+          }
+          ${concatMapStrings (bucket: ''
+            bucket=$(garage json-api GetBucketInfo ${
+              escapeShellArg (toJSON {
+                search = bucket.search;
+              })
+            })
+            if [[ -z $bucket ]]; then
+              echo "Bucket ${escapeShellArg bucket.search} does not exist."
+              exit 1
+            fi
+            jq -c --argjson key "$key" --argjson aliases ${escapeShellArg (toJSON bucket.aliases)} '.id as $id | ($aliases - ([$key.buckets[] | select(.id == $id) | (.localAliases // [])[]]))[] | {bucketId: $id, localAlias: ., accessKeyId: $key.accessKeyId}' <<<"$bucket" | while IFS= read -r payload; do
+              garage json-api AddBucketAlias "$payload" >/dev/null
+            done
+            ${optionalString (bucket.read == true || bucket.write == true || bucket.owner == true) ''
+              garage json-api AllowBucketKey "$(jq -cn --argjson key "$key" --argjson bucket "$bucket" --argjson permissions ${
+                escapeShellArg (toJSON {
+                  read = bucket.read == true;
+                  write = bucket.write == true;
+                  owner = bucket.owner == true;
+                })
+              } '{bucketId: $bucket.id, accessKeyId: $key.accessKeyId, permissions: $permissions}')" >/dev/null
+            ''}
+            ${optionalString (bucket.read == false || bucket.write == false || bucket.owner == false) ''
+              garage json-api DenyBucketKey "$(jq -cn --argjson key "$key" --argjson bucket "$bucket" --argjson permissions ${
+                escapeShellArg (toJSON {
+                  read = bucket.read == false;
+                  write = bucket.write == false;
+                  owner = bucket.owner == false;
+                })
+              } '{bucketId: $bucket.id, accessKeyId: $key.accessKeyId, permissions: $permissions}')" >/dev/null
+            ''}
+          '') (attrValues key.buckets)}
         '') (attrValues cfg.ensureKeys)}
       '';
     };
