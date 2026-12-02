@@ -110,11 +110,8 @@ in
       ];
       script = ''
         garage json-api GetClusterHealth >/dev/null
-
-        buckets=$(garage json-api ListBuckets | jq -c .)
-        keys=$(garage json-api ListKeysInfo | jq -c .)
-
         ${concatMapStrings (bucket: ''
+          buckets=$(garage json-api ListBuckets | jq -c .)
           ${
             if bucket.id != null then
               ''
@@ -146,6 +143,8 @@ in
           done
         '') (attrValues cfg.ensureBuckets)}
         ${concatMapStrings (key: ''
+          buckets=$(garage json-api ListBuckets | jq -c .)
+          keys=$(garage json-api ListKeysInfo | jq -c .)
           ${
             if key.id != null then
               ''
